@@ -454,6 +454,10 @@ fp$orch_run.op_effect_rollback:
 fp$orch_run.backend_result:
 	test	rax, rax
 	js	fp$orch_run.backend
+	; Cordis calls may return a non-negative effect slot. That is metadata,
+	; not a VM stack result: successful mutating opcodes consume exactly their
+	; declared inputs and leave no implicit cell behind.
+	xor	eax, eax
 	jmp	fp$orch_run.next
 
 fp$orch_run.op_error:

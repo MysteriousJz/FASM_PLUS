@@ -52,8 +52,10 @@ provider  ( -- )               stack cordis
 
 The `ORCH_WORD` / `ORCH_END` macros emit these headers. The `O_*` macros check
 local stack effects and declared state effects at assembly time. Calls refer
-to previously defined words and include the callee's requirements. These are
-authoring aids, **not a security boundary**: the VM validates every word again
+to previously defined words and include the callee's requirements. The initial
+static checker validates linear bodies only; it does not analyze author-added
+branches or loops, so such words must justify their contracts by runtime tests.
+These are authoring aids, **not a security boundary**: the VM validates every word again
 at runtime, including foreign bytecode not produced by the macros.
 
 For a call, `input` is the minimum caller depth and `output` is the exact

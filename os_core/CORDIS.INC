@@ -455,6 +455,7 @@ fp$fiber_revert_to:
 	mov	rcx, CORDIS_EFFECT_SIZE
 	imul	rcx, r12
 	mov	qword [fp$cordis_effects + rcx + cordis_effect.used], 0
+	; Reload the next link by saved index, not by a callback-clobbered pointer.
 	mov	r12, r14
 	jmp	.loop
       .done:
