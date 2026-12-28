@@ -80,6 +80,7 @@ fp$run_all_tests:
 	RUN_TEST fp$name_orch_faults,   fp$test_orch_faults
 	RUN_TEST fp$name_orch_cordis,   fp$test_orch_cordis
 	RUN_TEST fp$name_orch_rollback, fp$test_orch_rollback
+	RUN_TEST fp$name_orch_transaction, fp$test_orch_transaction
 
 	; summary + isa-debug-exit; never returns
 	call	fp$test_summary_and_exit

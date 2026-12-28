@@ -20,6 +20,7 @@ ORCH_TEST_VALUE = 0x60
 ; A composed arithmetic word: 19 23 leaf-add -> 42, then prove empty stack.
 ORCH_WORD fp$orch_test_add_word, 2, 1, STATE_STACK
 	O_ADD
+	O_ASSERT_DEPTH 1
 	O_HALT
 ORCH_END fp$orch_test_add_word
 
@@ -96,6 +97,50 @@ ORCH_WORD fp$orch_test_scope_word, 0, 0, STATE_STACK or STATE_CORDIS
 	O_HALT
 ORCH_END fp$orch_test_scope_word
 
+; A transaction mutates declarations, provisions, activation, and effects.
+; Rollback must restore the complete entry snapshot, not just the effect stack.
+ORCH_WORD fp$orch_test_transaction_word, 0, 0, STATE_STACK or STATE_CORDIS
+	O_LIT ORCH_TEST_FIBER_PROVIDER
+	O_EFFECT_BEGIN
+	O_LIT ORCH_TEST_FIBER_PROVIDER
+	O_LIT ORCH_TEST_KEY
+	O_LIT ORCH_TEST_VALUE + 1
+	O_FIBER_PROVIDE
+	O_LIT ORCH_TEST_FIBER_PROVIDER
+	O_FIBER_LOAD
+	O_LIT ORCH_TEST_FIBER_PROVIDER
+	O_LIT ORCH_TEST_KEY
+	O_LIT ORCH_TEST_VALUE + 2
+	O_FIBER_PROVIDE
+	O_LIT ORCH_TEST_FIBER_CONSUMER
+	O_LIT ORCH_TEST_KEY
+	O_FIBER_DECLARE
+	O_LIT ORCH_TEST_FIBER_CONSUMER
+	O_FIBER_LOAD
+	O_LIT ORCH_TEST_FIBER_PROVIDER
+	O_LIT fp$orch_test_inverse
+	O_LIT 4
+	O_EFFECT_RECORD
+	O_EFFECT_ROLLBACK
+	O_LIT ORCH_TEST_KEY
+	O_COEFFECT_LOOKUP
+	O_LIT ORCH_TEST_VALUE + 1
+	O_ASSERT_EQ
+	O_LIT ORCH_TEST_FIBER_PROVIDER
+	O_FIBER_STATE
+	O_LIT FIBER_ACTIVE
+	O_ASSERT_EQ
+	O_LIT ORCH_TEST_FIBER_CONSUMER
+	O_FIBER_STATE
+	O_LIT FIBER_INACTIVE
+	O_ASSERT_EQ
+	O_LIT ORCH_TEST_FIBER_CONSUMER
+	O_FIBER_UNLOAD
+	O_LIT ORCH_TEST_FIBER_PROVIDER
+	O_FIBER_UNLOAD
+	O_HALT
+ORCH_END fp$orch_test_transaction_word
+
 ; Deliberately malformed/foreign streams bypass authoring macros. The runtime
 ; must reject them without writing outside the explicit context.
 fp$orch_bad_underflow:
@@ -119,6 +164,15 @@ fp$orch_missing_immediate:
 fp$orch_missing_console:
 	dq 32, 0, 0, STATE_STACK or STATE_CONSOLE
 	dq OP_LITERAL, 'X', OP_CONSOLE_CHAR, OP_HALT
+fp$orch_bad_descriptor:
+	dq 0, 0, 0, STATE_STACK
+	dq OP_HALT
+fp$orch_bad_callee:
+	dq 16, 0, 0, STATE_STACK
+	dq OP_DROP, OP_HALT
+fp$orch_floor_caller:
+	dq 40, 0, 0, STATE_STACK
+	dq OP_LITERAL, 0x51A, OP_CALL, fp$orch_bad_callee, OP_HALT
 ORCH_WORD fp$orch_backend_error_word, 0, 0, STATE_STACK or STATE_CORDIS
 	O_LIT CORDIS_MAX_FIBERS
 	O_LIT ORCH_TEST_KEY
@@ -292,6 +346,26 @@ fp$test_orch_faults:
 	call	fp$orch_expect_fault
 	test	rax, rax
 	jnz	.fail
+	mov	rdi, fp$orch_bad_descriptor
+	mov	rsi, ORCH_WORD_CONTRACT
+	call	fp$orch_expect_fault
+	test	rax, rax
+	jnz	.fail
+	mov	rdi, fp$orch_bad_callee
+	mov	rsi, ORCH_STACK_UNDERFLOW
+	call	fp$orch_expect_fault
+	test	rax, rax
+	jnz	.fail
+	mov	rdi, fp$orch_context
+	xor	rsi, rsi
+	call	fp$orch_init
+	mov	rdi, fp$orch_context
+	mov	rsi, fp$orch_floor_caller
+	call	fp$orch_run
+	cmp	rax, ORCH_STACK_UNDERFLOW
+	jne	.fail
+	cmp	qword [fp$orch_context + orch_context.data], 0x51A
+	jne	.fail
 	xor	eax, eax
 	ret
       .fail:
@@ -361,7 +435,64 @@ fp$test_orch_rollback:
 fp$name_orch_words db 'orch_words_and_console', 0
 fp$name_orch_faults db 'orch_deterministic_faults', 0
 fp$name_orch_cordis db 'orch_cordis_dependencies', 0
+align 16
+fp$test_orch_transaction:
+	call	fp$cordis_init
+	mov	qword [fp$orch_inverse_count], 0
+	; Establish committed provider state and a committed consumer dependency.
+	mov	rdi, ORCH_TEST_FIBER_PROVIDER
+	mov	rsi, ORCH_TEST_KEY
+	mov	rdx, ORCH_TEST_VALUE + 1
+	call	fp$coeffect_provide
+	test	rax, rax
+	jnz	.fail
+	mov	rdi, ORCH_TEST_FIBER_PROVIDER
+	call	fp$fiber_load
+	test	rax, rax
+	jnz	.fail
+	mov	rdi, ORCH_TEST_FIBER_CONSUMER
+	mov	rsi, ORCH_TEST_KEY
+	call	fp$coeffect_declare
+	test	rax, rax
+	jnz	.fail
+	mov	rdi, ORCH_TEST_FIBER_PROVIDER
+	call	fp$effect_begin
+	test	rax, rax
+	jnz	.fail
+	; Scoped unload would invalidate the saved effect mark; it must fail and
+	; leave the provider active and the scope owned by the same fiber.
+	mov	rdi, ORCH_TEST_FIBER_PROVIDER
+	call	fp$fiber_unload
+	cmp	rax, E_BAD_STATE
+	jne	.fail
+	mov	rdi, ORCH_TEST_FIBER_PROVIDER
+	call	fp$fiber_state
+	cmp	rax, FIBER_ACTIVE
+	jne	.fail
+	; Roll back the now-empty scope to retain a clean owner for the VM test.
+	call	fp$effect_rollback
+	test	rax, rax
+	jnz	.fail
+	mov	rdi, fp$orch_context
+	xor	rsi, rsi
+	call	fp$orch_init
+	mov	rdi, fp$orch_context
+	mov	rsi, fp$orch_test_transaction_word
+	call	fp$orch_run
+	test	rax, rax
+	jnz	.fail
+	cmp	qword [fp$orch_inverse_count], 1
+	jne	.fail
+	cmp	qword [fp$orch_inverse_trace], 4
+	jne	.fail
+	xor	eax, eax
+	ret
+      .fail:
+	mov	eax, 1
+	ret
+
 fp$name_orch_rollback db 'orch_scoped_lifo_rollback', 0
+fp$name_orch_transaction db 'orch_transaction_restore', 0
 
 align 8
 fp$orch_capture dq 0

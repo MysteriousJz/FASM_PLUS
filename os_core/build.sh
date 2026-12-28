@@ -20,6 +20,7 @@ ROOT=$(CDPATH= cd -- "$HERE/.." && pwd)
 FASM="$ROOT/fasm/fasm"
 OUT="$HERE/build"
 KERNEL="$OUT/kernel.bin"
+LOG="$OUT/qemu-test.log"
 
 QEMU="${QEMU:-qemu-system-x86_64}"
 
@@ -33,10 +34,15 @@ echo "assembling OS_TEST.ASM -> $KERNEL"
 # failure, so QEMU exits 1 on success and 3 on failure. Decode it back so the
 # script's own exit status is the conventional 0 = pass, 1 = fail.
 run_qemu() {
-    # $1 = extra QEMU args (e.g. the isa-debug-exit device)
+    # $1 = extra QEMU args; $2 = optional serial capture file
     set +e
-    timeout 30 "$QEMU" -kernel "$KERNEL" -serial stdio -display none \
-        -no-reboot $1
+    if [ "$#" -eq 2 ]; then
+        timeout 30 "$QEMU" -kernel "$KERNEL" -serial stdio -display none \
+            -no-reboot $1 >"$2" 2>&1
+    else
+        timeout 30 "$QEMU" -kernel "$KERNEL" -serial stdio -display none \
+            -no-reboot $1
+    fi
     rc=$?
     set -e
     return $rc
@@ -49,9 +55,10 @@ case "${1:-}" in
         ;;
     test)
         echo "running integration test suite"
-        run_qemu "-device isa-debug-exit,iobase=0xf4,iosize=0x04" || rc=$?
+        run_qemu "-device isa-debug-exit,iobase=0xf4,iosize=0x04" "$LOG" || rc=$?
         rc=${rc:-0}
-        if [ "$rc" -eq 1 ]; then
+        cat "$LOG"
+        if [ "$rc" -eq 1 ] && grep -q '^SUMMARY 17/17$' "$LOG"; then
             echo "RESULT: all tests passed (QEMU exit 1 = pass)"
             exit 0
         elif [ "$rc" -eq 3 ]; then

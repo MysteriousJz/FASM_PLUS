@@ -6,7 +6,7 @@
 ;   fasm OS_TEST.ASM kernel.bin
 ; Boot (heartbeat — expect a single '3' on serial):
 ;   qemu-system-x86_64 -kernel kernel.bin -serial stdio -display none -no-reboot
-; Full integration suite (16 tests, exits via isa-debug-exit):
+; Full integration suite (17 tests, exits via isa-debug-exit):
 ;   qemu-system-x86_64 -kernel kernel.bin -serial stdio -display none \
 ;       -device isa-debug-exit,iobase=0xf4,iosize=0x04 -no-reboot
 ;
@@ -38,6 +38,16 @@ format elf executable at 0x100000
 entry _start
 
 ; =============================================================================
+; Region 0: Multiboot header. Keep this within the loader's 8 KiB scan window
+; even when the core/runtime/test code grows. The 32-bit entry stub remains in
+; Region 1 below; only the fixed-size header must be early.
+; =============================================================================
+segment readable executable
+use32
+    include 'BOOT_PROTOCOL.INC'
+    FP_MULTIBOOT_HEADER
+
+; =============================================================================
 ; Region 2 (assembled first): 64-bit kernel code (use64)
 ; -----------------------------------------------------------------------------
 ; OS_CORE.INC assembles every OS core function body (serial, GDT, IDT, paging,
@@ -58,9 +68,6 @@ use64
 segment readable executable
 use32
 
-    ; --- Multiboot header (must be within the first 8 KB) ---
-    FP_MULTIBOOT_HEADER
-
     ; --- 32-bit entry point: verify magic, init COM1, build page tables,
     ;     enable PAE + long mode + paging, load the boot GDT, far-jump to
     ;     fp$long_mode_entry. On failure print a one-letter code and halt. ---
@@ -75,7 +82,7 @@ use64
     ; --- 64-bit entry: set segments and stack, init the kernel, run tests ---
     FP_LONG_MODE_ENTRY
 
-    ; --- The test runner (heartbeat + the 16 integration tests) ---
+    ; --- The test runner (heartbeat + the 17 integration tests) ---
     include 'ORCH_TESTS.INC'
     include 'OS_TESTS.INC'
 
@@ -153,8 +160,11 @@ use64
     align 64
     fp$cordis_effects	rb CORDIS_MAX_EFFECTS * CORDIS_EFFECT_SIZE
     align 8
-    fp$cordis_scope_fiber rq 1		; fiber id of the open effect scope, or CORDIS_NIL
-    fp$cordis_scope_mark rq 1		; prior effect head: rollback boundary
+    fp$cordis_scope_fiber dq CORDIS_NIL	; fiber id of the open effect scope
+    fp$cordis_scope_mark dq CORDIS_NIL	; prior effect head: rollback boundary
+    align 64
+    fp$cordis_scope_fiber_image rb CORDIS_MAX_FIBERS * CORDIS_FIBER_SIZE
+    fp$cordis_scope_provision_image rb CORDIS_MAX_COEFFECTS * CORDIS_COEFFECT_SIZE
 
     ; ----- Portable orchestration VM and its fixed-capability console -----
     align 64

@@ -124,6 +124,8 @@ CORDIS_NIL = -1
 ; =============================================================================
 align 16
 fp$cordis_init:
+	cmp	qword [fp$cordis_scope_fiber], CORDIS_NIL
+	jne	.scope_open
 	; zero fibers
 	mov	rdi, fp$cordis_fibers
 	mov	rcx, CORDIS_MAX_FIBERS * CORDIS_FIBER_SIZE
@@ -165,6 +167,9 @@ fp$cordis_init:
 	mov	rax, CORDIS_NIL
 	mov	[fp$cordis_scope_fiber], rax
 	mov	[fp$cordis_scope_mark], rax
+	ret
+      .scope_open:
+	mov	rax, E_BAD_STATE
 	ret
 
 ; =============================================================================
@@ -311,6 +316,15 @@ fp$effect_begin:
 	call	fp$cordis_fiber_ptr
 	mov	rdx, [rax + cordis_fiber.effect_head]
 	mov	[fp$cordis_scope_mark], rdx
+	; Snapshot rollback-visible registry state, including dependent declarations.
+	mov	rsi, fp$cordis_fibers
+	mov	rdi, fp$cordis_scope_fiber_image
+	mov	rcx, (CORDIS_MAX_FIBERS * CORDIS_FIBER_SIZE) / 8
+	rep	movsq
+	mov	rsi, fp$cordis_coeffects
+	mov	rdi, fp$cordis_scope_provision_image
+	mov	rcx, (CORDIS_MAX_COEFFECTS * CORDIS_COEFFECT_SIZE) / 8
+	rep	movsq
 	xor	eax, eax
 	ret
       .bad:
@@ -410,11 +424,23 @@ fp$effect_rollback:
 	mov	rdi, [fp$cordis_scope_fiber]
 	cmp	rdi, CORDIS_NIL
 	je	.bad
+	push	rbx
+	mov	rbx, rdi
+	mov	rsi, [fp$cordis_scope_mark]
+	call	fp$fiber_revert_to	; reverts only this scope's effects
+	; Restore the complete registry snapshot captured at scope entry.
+	mov	rsi, fp$cordis_scope_fiber_image
+	mov	rdi, fp$cordis_fibers
+	mov	rcx, (CORDIS_MAX_FIBERS * CORDIS_FIBER_SIZE) / 8
+	rep	movsq
+	mov	rsi, fp$cordis_scope_provision_image
+	mov	rdi, fp$cordis_coeffects
+	mov	rcx, (CORDIS_MAX_COEFFECTS * CORDIS_COEFFECT_SIZE) / 8
+	rep	movsq
 	mov	rax, CORDIS_NIL
 	mov	[fp$cordis_scope_fiber], rax
-	mov	rsi, [fp$cordis_scope_mark]
 	mov	[fp$cordis_scope_mark], rax
-	call	fp$fiber_revert_to	; reverts only this scope's effects
+	pop	rbx
 	xor	eax, eax
 	ret
       .bad:
@@ -450,7 +476,11 @@ fp$fiber_revert_to:
 	test	rdx, rdx
 	jz	.free
 	mov	rdi, [rax + cordis_effect.context_ptr]
+	; Keep every inverse entry on the same ABI alignment regardless of the
+	; lifecycle call path (direct rollback, unload, or dependency cascade).
+	sub	rsp, 8
 	call	rdx
+	add	rsp, 8
       .free:
 	mov	rcx, CORDIS_EFFECT_SIZE
 	imul	rcx, r12
@@ -809,6 +839,8 @@ align 16
 fp$fiber_unload:
 	cmp	rdi, CORDIS_MAX_FIBERS
 	jae	.bad
+	cmp	qword [fp$cordis_scope_fiber], CORDIS_NIL
+	jne	.scope_open
 	push	rbx
 	push	r12
 	mov	r12, rdi			; r12 = target fiber
@@ -851,6 +883,9 @@ fp$fiber_unload:
 	mov	rax, E_BUSY
 	pop	r12
 	pop	rbx
+	ret
+      .scope_open:
+	mov	rax, E_BAD_STATE
 	ret
       .bad:
 	mov	rax, E_OUT_OF_RANGE

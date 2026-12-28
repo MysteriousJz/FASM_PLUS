@@ -93,6 +93,7 @@ struc orch_return_frame {
 	.code_bytes dq ?
 	.resume dq ?
 	.expected_depth dq ?
+	.stack_floor dq ?		; caller cells below this offset are inaccessible
 }
 virtual at 0
 	orch_return_frame orch_return_frame
@@ -109,6 +110,7 @@ struc orch_context {
 	.data_depth dq ?
 	.return_depth dq ?
 	.expected_depth dq ?
+	.stack_floor dq ?		; callee-local stack base (absolute depth)
 	.resume dq ?
 	.fault_code dq ?
 	.fault_opcode dq ?
@@ -236,6 +238,7 @@ macro O_ASSERT_EQ
 macro O_ASSERT_DEPTH value*
 {
 	ORCH_VERIFY_STATE STATE_STACK
+	ORCH_VERIFY_REQUIRE (value - ORCH_CURRENT_INPUTS)
 	dq OP_ASSERT_DEPTH, value
 }
 macro O_CONSOLE_CHAR

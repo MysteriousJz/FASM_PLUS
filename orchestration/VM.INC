@@ -94,6 +94,8 @@ fp$orch_run:
 	mov	qword [r12 + orch_context.fault_offset], 0
 	mov	r15, ORCH_NIL
 	xor	r13d, r13d
+	mov	[r12 + orch_context.stack_floor], r14
+	mov	[r12 + orch_context.entry_depth], r14
 	cmp	r14, ORCH_DATA_CELLS
 	ja	fp$orch_run.overflow
 	call	fp$orch_run.validate_word		; rbx=descriptor, r14=available depth
@@ -132,29 +134,42 @@ fp$orch_run.authorized:
 ; Validate rbx=descriptor against r14=current depth. On success rdx=expected
 ; absolute depth; on failure rax=ORCH_* and rdx=fault argument. No state changes.
 fp$orch_run.validate_word:
-	xor	edx, edx
 	test	rbx, rbx
-	jz	fp$orch_run.word_contract
+	jz	.word_contract
 	mov	rax, [rbx]
 	test	rax, rax
-	jz	fp$orch_run.word_contract
+	jz	.word_contract
 	test	rax, ORCH_CELL_SIZE-1
-	jnz	fp$orch_run.word_contract
+	jnz	.word_contract
 	mov	rdx, [rbx + 8]
 	cmp	rdx, ORCH_DATA_CELLS
-	ja	fp$orch_run.word_contract
-	cmp	r14, rdx
-	jb	fp$orch_run.underflow
+	ja	.word_contract
+	mov	rcx, r14
+	sub	rcx, [r12 + orch_context.stack_floor]
+	cmp	rcx, rdx
+	jb	.underflow
 	mov	rdx, [rbx + 16]
 	cmp	rdx, ORCH_DATA_CELLS
-	ja	fp$orch_run.word_contract
+	ja	.word_contract
 	mov	rdx, r14
 	sub	rdx, [rbx + 8]
 	add	rdx, [rbx + 16]
-	jc	fp$orch_run.overflow
+	jc	.overflow
 	cmp	rdx, ORCH_DATA_CELLS
-	ja	fp$orch_run.overflow
+	ja	.overflow
 	xor	eax, eax
+	ret
+      .word_contract:
+	mov	rax, ORCH_WORD_CONTRACT
+	xor	edx, edx
+	ret
+      .underflow:
+	mov	rax, ORCH_STACK_UNDERFLOW
+	mov	rdx, rcx
+	ret
+      .overflow:
+	mov	rax, ORCH_STACK_OVERFLOW
+	mov	rdx, r14
 	ret
 
 ; Fetch one immediate cell after the already-fetched opcode. On truncation,
@@ -200,6 +215,8 @@ fp$orch_run.op_halt:
 	mov	r13, [rdx + orch_return_frame.resume]
 	mov	rax, [rdx + orch_return_frame.expected_depth]
 	mov	[r12 + orch_context.expected_depth], rax
+	mov	rax, [rdx + orch_return_frame.stack_floor]
+	mov	[r12 + orch_context.stack_floor], rax
 	jmp	fp$orch_run.next
 
 fp$orch_run.op_literal:
@@ -211,8 +228,8 @@ fp$orch_run.op_literal:
 	jmp	fp$orch_run.next
 
 fp$orch_run.op_dup:
-	test	r14, r14
-	jz	fp$orch_run.underflow
+	cmp	r14, [r12 + orch_context.stack_floor]
+	jbe	fp$orch_run.underflow
 	cmp	r14, ORCH_DATA_CELLS
 	jae	fp$orch_run.overflow
 	mov	rax, [r12 + r14*8 + orch_context.data - 8]
@@ -221,13 +238,15 @@ fp$orch_run.op_dup:
 	jmp	fp$orch_run.next
 
 fp$orch_run.op_drop:
-	test	r14, r14
-	jz	fp$orch_run.underflow
+	cmp	r14, [r12 + orch_context.stack_floor]
+	jbe	fp$orch_run.underflow
 	dec	r14
 	jmp	fp$orch_run.next
 
 fp$orch_run.op_swap:
-	cmp	r14, 2
+	mov	rax, [r12 + orch_context.stack_floor]
+	add	rax, 2
+	cmp	r14, rax
 	jb	fp$orch_run.underflow
 	mov	rax, [r12 + r14*8 + orch_context.data - 8]
 	mov	rdx, [r12 + r14*8 + orch_context.data - 16]
@@ -236,7 +255,9 @@ fp$orch_run.op_swap:
 	jmp	fp$orch_run.next
 
 fp$orch_run.op_over:
-	cmp	r14, 2
+	mov	rax, [r12 + orch_context.stack_floor]
+	add	rax, 2
+	cmp	r14, rax
 	jb	fp$orch_run.underflow
 	cmp	r14, ORCH_DATA_CELLS
 	jae	fp$orch_run.overflow
@@ -246,7 +267,9 @@ fp$orch_run.op_over:
 	jmp	fp$orch_run.next
 
 fp$orch_run.op_add:
-	cmp	r14, 2
+	mov	rax, [r12 + orch_context.stack_floor]
+	add	rax, 2
+	cmp	r14, rax
 	jb	fp$orch_run.underflow
 	mov	rax, [r12 + r14*8 + orch_context.data - 8]
 	add	[r12 + r14*8 + orch_context.data - 16], rax
@@ -254,7 +277,9 @@ fp$orch_run.op_add:
 	jmp	fp$orch_run.next
 
 fp$orch_run.op_sub:
-	cmp	r14, 2
+	mov	rax, [r12 + orch_context.stack_floor]
+	add	rax, 2
+	cmp	r14, rax
 	jb	fp$orch_run.underflow
 	mov	rax, [r12 + r14*8 + orch_context.data - 8]
 	sub	[r12 + r14*8 + orch_context.data - 16], rax
@@ -262,7 +287,9 @@ fp$orch_run.op_sub:
 	jmp	fp$orch_run.next
 
 fp$orch_run.op_assert_eq:
-	cmp	r14, 2
+	mov	rax, [r12 + orch_context.stack_floor]
+	add	rax, 2
+	cmp	r14, rax
 	jb	fp$orch_run.underflow
 	mov	rax, [r12 + r14*8 + orch_context.data - 8]
 	mov	rdx, [r12 + r14*8 + orch_context.data - 16]
@@ -293,8 +320,8 @@ fp$orch_run.validate_console:
 	ret
 
 fp$orch_run.op_console_char:
-	test	r14, r14
-	jz	fp$orch_run.underflow
+	cmp	r14, [r12 + orch_context.stack_floor]
+	jbe	fp$orch_run.underflow
 	call	fp$orch_run.validate_console
 	mov	rsi, [r12 + r14*8 + orch_context.data - 8]
 	dec	r14
@@ -305,8 +332,8 @@ fp$orch_run.op_console_char:
 	jmp	fp$orch_run.next
 
 fp$orch_run.op_console_zstring:
-	test	r14, r14
-	jz	fp$orch_run.underflow
+	cmp	r14, [r12 + orch_context.stack_floor]
+	jbe	fp$orch_run.underflow
 	call	fp$orch_run.validate_console
 	mov	rbx, [r12 + r14*8 + orch_context.data - 8]
 	dec	r14
@@ -358,6 +385,8 @@ fp$orch_run.op_call:
 	mov	[rdx + orch_return_frame.resume], r13
 	mov	rax, [r12 + orch_context.expected_depth]
 	mov	[rdx + orch_return_frame.expected_depth], rax
+	mov	rax, [r12 + orch_context.stack_floor]
+	mov	[rdx + orch_return_frame.stack_floor], rax
 	mov	[r12 + orch_context.return_depth], rcx
 	mov	[r12 + orch_context.word], rbx
 	lea	rax, [rbx + ORCH_WORD_HEADER_SIZE]
@@ -368,13 +397,18 @@ fp$orch_run.op_call:
 	sub	rax, [rbx + 8]
 	add	rax, [rbx + 16]
 	mov	[r12 + orch_context.expected_depth], rax
+	mov	rax, r14
+	sub	rax, [rbx + 8]
+	mov	[r12 + orch_context.stack_floor], rax
 	xor	r13d, r13d
 	jmp	fp$orch_run.next
 
 ; Stack order is fiber,key[,value] (fiber deepest). Inputs are consumed before
 ; calling the backend, so its negative status and remaining cells are visible.
 fp$orch_run.op_fiber_declare:
-	cmp	r14, 2
+	mov	rax, [r12 + orch_context.stack_floor]
+	add	rax, 2
+	cmp	r14, rax
 	jb	fp$orch_run.underflow
 	mov	rdi, [r12 + r14*8 + orch_context.data - 16]
 	mov	rsi, [r12 + r14*8 + orch_context.data - 8]
@@ -383,7 +417,9 @@ fp$orch_run.op_fiber_declare:
 	jmp	fp$orch_run.backend_result
 
 fp$orch_run.op_fiber_provide:
-	cmp	r14, 3
+	mov	rax, [r12 + orch_context.stack_floor]
+	add	rax, 3
+	cmp	r14, rax
 	jb	fp$orch_run.underflow
 	mov	rdi, [r12 + r14*8 + orch_context.data - 24]
 	mov	rsi, [r12 + r14*8 + orch_context.data - 16]
@@ -393,32 +429,32 @@ fp$orch_run.op_fiber_provide:
 	jmp	fp$orch_run.backend_result
 
 fp$orch_run.op_fiber_load:
-	test	r14, r14
-	jz	fp$orch_run.underflow
+	cmp	r14, [r12 + orch_context.stack_floor]
+	jbe	fp$orch_run.underflow
 	mov	rdi, [r12 + r14*8 + orch_context.data - 8]
 	dec	r14
 	call	fp$fiber_load
 	jmp	fp$orch_run.backend_result
 
 fp$orch_run.op_fiber_unload:
-	test	r14, r14
-	jz	fp$orch_run.underflow
+	cmp	r14, [r12 + orch_context.stack_floor]
+	jbe	fp$orch_run.underflow
 	mov	rdi, [r12 + r14*8 + orch_context.data - 8]
 	dec	r14
 	call	fp$fiber_unload
 	jmp	fp$orch_run.backend_result
 
 fp$orch_run.op_fiber_state:
-	test	r14, r14
-	jz	fp$orch_run.underflow
+	cmp	r14, [r12 + orch_context.stack_floor]
+	jbe	fp$orch_run.underflow
 	mov	rdi, [r12 + r14*8 + orch_context.data - 8]
 	call	fp$fiber_state
 	mov	[r12 + r14*8 + orch_context.data - 8], rax
 	jmp	fp$orch_run.next
 
 fp$orch_run.op_coeffect_lookup:
-	test	r14, r14
-	jz	fp$orch_run.underflow
+	cmp	r14, [r12 + orch_context.stack_floor]
+	jbe	fp$orch_run.underflow
 	mov	rdi, [r12 + r14*8 + orch_context.data - 8]
 	call	fp$coeffect_lookup
 	; CORDIS_NIL is a value for lookup, not a backend execution failure.
@@ -426,15 +462,17 @@ fp$orch_run.op_coeffect_lookup:
 	jmp	fp$orch_run.next
 
 fp$orch_run.op_effect_begin:
-	test	r14, r14
-	jz	fp$orch_run.underflow
+	cmp	r14, [r12 + orch_context.stack_floor]
+	jbe	fp$orch_run.underflow
 	mov	rdi, [r12 + r14*8 + orch_context.data - 8]
 	dec	r14
 	call	fp$effect_begin
 	jmp	fp$orch_run.backend_result
 
 fp$orch_run.op_effect_record:
-	cmp	r14, 3
+	mov	rax, [r12 + orch_context.stack_floor]
+	add	rax, 3
+	cmp	r14, rax
 	jb	fp$orch_run.underflow
 	mov	rdi, [r12 + r14*8 + orch_context.data - 24]
 	mov	rsi, [r12 + r14*8 + orch_context.data - 16]

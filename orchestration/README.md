@@ -59,7 +59,9 @@ These are authoring aids, **not a security boundary**: the VM validates every wo
 at runtime, including foreign bytecode not produced by the macros.
 
 For a call, `input` is the minimum caller depth and `output` is the exact
-resulting depth. Nested calls save their own expected depth. Any early
+resulting depth. Nested calls save their own expected depth and activation-local
+stack floor. A callee can access only its declared inputs; caller cells below
+that floor cannot be consumed, read, or modified. Any early
 underflow, overflow, invalid return depth, undeclared state effect, malformed
 stream, excessive call nesting, missing capability, or backend error stops the
 run. A fault is sticky until the context is explicitly reinitialized.
@@ -111,19 +113,24 @@ fault handlers must retain a tested fallback for a damaged VM/context.
 
 ## Cordis transaction guarantees
 
-`effect/begin` permits one scope at a time in the current single-core registry
-and records the fiber's previous effect head. Recording or providing through
-another fiber while that scope is open is rejected. `effect/rollback` reverts
-only effects above that saved head, in strict LIFO order. Previously committed
-effects remain intact until fiber unload.
+`effect/begin` permits one scope at a time in the current single-core registry,
+records the fiber's previous effect head, and snapshots the fixed registry.
+Recording or providing through another fiber while that scope is open is
+rejected; declarations may compose dependents because the snapshot restores
+them too. `effect/rollback` reverts only effects above the saved head in strict
+LIFO order, then restores declarations, activation states, and provisions to
+their entry values. Previously committed effects remain intact until unload.
+Fiber unloading and registry reinitialization are forbidden while a scope is
+open, so its saved effect links cannot be invalidated.
 
 `coeffect/provide` checks list capacity, duplicate ownership, and binding
 capacity before adding a provision. Updating a fiber's existing key updates
 the value in place rather than leaking a second binding.
 
-These guarantees are intentionally explicit, not compiler-inferred. Effects
-still require honest inverses: the runtime can prove ordering and ownership,
-not that an arbitrary inverse restores external hardware correctly.
+These guarantees are intentionally explicit, not compiler-inferred. The fixed
+snapshot restores logical registry state; it is not a general memory undo log.
+Effects still require honest inverses: the runtime can prove ordering and
+ownership, not that an arbitrary inverse restores external hardware correctly.
 
 ## Adding an architecture backend
 

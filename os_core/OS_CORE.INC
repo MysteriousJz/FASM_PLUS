@@ -39,6 +39,8 @@
 if ~ definite FP_OS_CORE_INC
 FP_OS_CORE_INC = 1
 
+include 'BOOT_PROTOCOL.INC'
+
 ; -----------------------------------------------------------------------------
 ; Foundation layer (lives in ../foundation relative to this file). These five
 ; files are pure compile-time definition: they emit no code or data and are

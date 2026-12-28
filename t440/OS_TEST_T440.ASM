@@ -51,38 +51,8 @@ FP_HAS_DISPLAY = 1
 ; =============================================================================
 segment readable executable
 use32
-  if FP_MB2_HEADER
-	; Multiboot2 header: magic, arch, length, checksum, framebuffer request
-	; tag (type 5), end tag. 8-byte aligned; must be in the first 8 KB.
-align 8
-fp$mb_header_start:
-	dd 0xE85250D6			; Multiboot2 magic
-	dd 0				; architecture: i386
-	dd fp$mb_header_end - fp$mb_header_start
-	dd -(0xE85250D6 + 0 + (fp$mb_header_end - fp$mb_header_start))
-	; framebuffer request tag (type 5, flags 0, size 20)
-align 8
-	dw 5
-	dw 0
-	dd 20
-	dd 1024				; preferred width
-	dd 768				; preferred height
-	dd 32				; preferred depth (bpp)
-	; end tag
-align 8
-	dw 0
-	dw 0
-	dd 8
-fp$mb_header_end:
-  else
-	; Multiboot1 header (QEMU -kernel). 4-byte aligned, in the first 8 KB.
-align 4
-fp$mb_header_start:
-	dd 0x1BADB002			; Multiboot1 magic
-	dd 0				; flags (ELF program headers describe the load)
-	dd -(0x1BADB002 + 0)		; checksum
-fp$mb_header_end:
-  end if
+    include '../os_core/BOOT_PROTOCOL.INC'
+    FP_MULTIBOOT_HEADER
 
 ; =============================================================================
 ; Region 2: 64-bit OS core + T440 driver code (use64)
@@ -147,7 +117,7 @@ fp$long_mode_entry:
 	mov	rdx, '3'
 	mov	rcx, 0x00FFFFFF			; white
 	call	fp$vesa_putchar
-	; run the test suite (16 core + 4 T440 driver tests; exits via 0xF4)
+	; run the test suite (17 core + 4 T440 driver tests; exits via 0xF4)
 	call	fp$run_t440_tests
 	; fp$run_t440_tests never returns; backstop halt
       .hang:
@@ -228,8 +198,11 @@ use64
     align 64
     fp$cordis_effects	rb CORDIS_MAX_EFFECTS * CORDIS_EFFECT_SIZE
     align 8
-    fp$cordis_scope_fiber rq 1
-    fp$cordis_scope_mark rq 1
+    fp$cordis_scope_fiber dq CORDIS_NIL
+    fp$cordis_scope_mark dq CORDIS_NIL
+    align 64
+    fp$cordis_scope_fiber_image rb CORDIS_MAX_FIBERS * CORDIS_FIBER_SIZE
+    fp$cordis_scope_provision_image rb CORDIS_MAX_COEFFECTS * CORDIS_COEFFECT_SIZE
     ; portable orchestration VM and console capability
     align 64
     fp$orch_context rb ORCH_CONTEXT_SIZE

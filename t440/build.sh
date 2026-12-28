@@ -26,6 +26,7 @@ FASM="$ROOT/fasm/fasm"
 OUT="$HERE/build"
 KERNEL_MB1="$OUT/kernel_mb1.bin"
 KERNEL_MB2="$OUT/kernel_mb2.bin"
+LOG="$OUT/qemu-test.log"
 QEMU="${QEMU:-qemu-system-x86_64}"
 
 mkdir -p "$OUT"
@@ -58,8 +59,13 @@ fi
 # --- decode QEMU isa-debug-exit status ---------------------------------------
 run_qemu() {
     set +e
-    timeout 30 "$QEMU" -kernel "$KERNEL_MB1" -serial stdio -display none \
-        -no-reboot $1
+    if [ "$#" -eq 2 ]; then
+        timeout 30 "$QEMU" -kernel "$KERNEL_MB1" -serial stdio -display none \
+            -no-reboot $1 >"$2" 2>&1
+    else
+        timeout 30 "$QEMU" -kernel "$KERNEL_MB1" -serial stdio -display none \
+            -no-reboot $1
+    fi
     rc=$?
     set -e
     return $rc
@@ -68,9 +74,10 @@ run_qemu() {
 case "${1:-}" in
     test)
         echo "running QEMU test suite (Multiboot1 image)"
-        run_qemu "-device isa-debug-exit,iobase=0xf4,iosize=0x04" || rc=$?
+        run_qemu "-device isa-debug-exit,iobase=0xf4,iosize=0x04" "$LOG" || rc=$?
         rc=${rc:-0}
-        if [ "$rc" -eq 1 ]; then
+        cat "$LOG"
+        if [ "$rc" -eq 1 ] && grep -q '^SUMMARY 21/21$' "$LOG"; then
             echo "RESULT: all tests passed (QEMU exit 1 = pass)"
             exit 0
         elif [ "$rc" -eq 3 ]; then

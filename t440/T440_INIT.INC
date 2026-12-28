@@ -39,6 +39,17 @@ T440_FIBER_PCI  = 10
 T440_FIBER_VESA = 11
 T440_FIBER_KBD  = 12
 
+; Roll back only when this fiber still owns the open scope. A failed begin
+; must never undo another component's transaction.
+align 16
+fp$t440_rollback_owned:
+	cmp	[fp$cordis_scope_fiber], rdi
+	jne	.done
+	jmp	fp$effect_rollback
+      .done:
+	xor	eax, eax
+	ret
+
 ; =============================================================================
 ; fp$t440_init — load the T440 hardware drivers in dependency order
 ;   CONTRACT
@@ -58,18 +69,23 @@ fp$t440_init:
 	; ---------------------------------------------------------------------
 	mov	rdi, T440_FIBER_PCI
 	call	fp$effect_begin
+	test	rax, rax
+	jnz	.pci_fail
 	call	fp$pci_enum_apply
 	test	rax, rax
 	jnz	.pci_fail
 	mov	rdi, T440_FIBER_PCI
-	call	fp$effect_commit
-	mov	rdi, T440_FIBER_PCI
 	call	fp$fiber_load
+	test	rax, rax
+	jnz	.pci_fail
+	mov	rdi, T440_FIBER_PCI
+	call	fp$effect_commit
 	test	rax, rax
 	jnz	.pci_fail
 	jmp	.pci_done
       .pci_fail:
-	call	fp$effect_rollback
+	mov	rdi, T440_FIBER_PCI
+	call	fp$t440_rollback_owned
 	or	ebx, 0x01
       .pci_done:
 
@@ -81,21 +97,28 @@ fp$t440_init:
 	; ---------------------------------------------------------------------
 	mov	rdi, T440_FIBER_VESA
 	call	fp$effect_begin
+	test	rax, rax
+	jnz	.vesa_fail
 	mov	rdi, T440_FIBER_VESA
 	mov	rsi, COEFFECT_PCI_DEVICE_TABLE
 	call	fp$coeffect_declare
+	test	rax, rax
+	jnz	.vesa_fail
 	call	fp$vesa_apply
 	test	rax, rax
 	jnz	.vesa_fail
 	mov	rdi, T440_FIBER_VESA
-	call	fp$effect_commit
-	mov	rdi, T440_FIBER_VESA
 	call	fp$fiber_load
+	test	rax, rax
+	jnz	.vesa_fail
+	mov	rdi, T440_FIBER_VESA
+	call	fp$effect_commit
 	test	rax, rax
 	jnz	.vesa_fail
 	jmp	.vesa_done
       .vesa_fail:
-	call	fp$effect_rollback
+	mov	rdi, T440_FIBER_VESA
+	call	fp$t440_rollback_owned
 	or	ebx, 0x02
       .vesa_done:
 
@@ -126,16 +149,17 @@ fp$t440_init:
 	test	rax, rax
 	jnz	.kbd_fail
 	mov	rdi, T440_FIBER_KBD
-	call	fp$effect_commit
+	call	fp$fiber_load
 	test	rax, rax
 	jnz	.kbd_fail
 	mov	rdi, T440_FIBER_KBD
-	call	fp$fiber_load
+	call	fp$effect_commit
 	test	rax, rax
 	jnz	.kbd_fail
 	jmp	.kbd_done
       .kbd_fail:
-	call	fp$effect_rollback
+	mov	rdi, T440_FIBER_KBD
+	call	fp$t440_rollback_owned
 	or	ebx, 0x04
       .kbd_done:
 

@@ -45,7 +45,8 @@ TEST orch_words_and_console... PASS
 TEST orch_deterministic_faults... PASS
 TEST orch_cordis_dependencies... PASS
 TEST orch_scoped_lifo_rollback... PASS
-SUMMARY 16/16
+TEST orch_transaction_restore... PASS
+SUMMARY 17/17
 ```
 
 ---

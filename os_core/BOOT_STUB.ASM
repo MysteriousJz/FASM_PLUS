@@ -35,39 +35,7 @@ if ~ definite FP_PAGING_INC
   err 'BOOT_STUB.ASM requires PAGING.INC (and GDT.INC, CONSTANTS.INC) first'
 end if
 
-; -----------------------------------------------------------------------------
-; Multiboot constants.
-;
-; The OS core targets Multiboot2 (the modern, extensible spec). However the
-; QEMU system emulator available for CI (8.2) only loads 32-bit ELF images via
-; the original Multiboot (v1) protocol for `-kernel`, and rejects both ELF64
-; class images and PVH ELF notes. To keep `qemu-system-x86_64 -kernel` as the
-; test harness we emit a Multiboot1 header by default and accept BOTH loader
-; magics on entry. Set FP_MB2_HEADER = 1 before including this file to emit a
-; Multiboot2 header instead (for a Multiboot2-capable loader such as GRUB2).
-; -----------------------------------------------------------------------------
-MB1_MAGIC       = 0x1BADB002    ; Multiboot1 header magic
-MB1_ENTRY_MAGIC = 0x2BADB002    ; EAX on entry from a Multiboot1 loader
-MB2_MAGIC       = 0xE85250D6
-MB2_ARCH_I386   = 0
-MB2_ENTRY_MAGIC = 0x36D76289	; EAX on entry from a Multiboot2 loader
-
-if ~ definite FP_MB2_HEADER
-FP_MB2_HEADER = 0		; default: Multiboot1 (QEMU -kernel compatible)
-end if
-
-if ~ definite FP_HAS_DISPLAY
-FP_HAS_DISPLAY = 0		; default: no display (bare OS core). The T440
-				; image sets this to 1 and provides the display
-				; mode block + the framebuffer diagnostics data.
-end if
-
-; Preferred graphics mode for the Multiboot2 framebuffer request tag. The T440
-; panel is 1600x900, but 1024x768x32 is the safest VESA mode; GRUB2 picks the
-; closest mode the firmware supports. These are only preferences.
-MB2_REQ_WIDTH  = 1024
-MB2_REQ_HEIGHT = 768
-MB2_REQ_DEPTH  = 32
+include 'BOOT_PROTOCOL.INC'
 
 ; fixed physical addresses from the locked memory map
 KERNEL_STACK_TOP = 0x70000
@@ -79,52 +47,6 @@ CR0_PE          = 0x00000001    ; protection enable
 CR4_PAE         = 0x00000020    ; physical address extension
 EFER_MSR        = 0xC0000080
 EFER_LME        = 0x00000100    ; long mode enable
-
-; =============================================================================
-; Boot header (assembled first, into the .multiboot_header section)
-; This is data, not code; it must be findable by the loader in the first 8 KB.
-; FP_MULTIBOOT_HEADER emits a Multiboot1 header (default, QEMU -kernel) or a
-; Multiboot2 header (FP_MB2_HEADER = 1, for GRUB2 and other v2 loaders).
-; =============================================================================
-macro FP_MULTIBOOT_HEADER
-{
-  if FP_MB2_HEADER
-	; Multiboot2 header: magic, arch, length, checksum, then tags.
-	; The framebuffer request tag (type 5) asks the loader to set a graphics
-	; mode and pass the LFB back in the boot-information structure.
-align 8
-fp$mb_header_start:
-	dd MB2_MAGIC
-	dd MB2_ARCH_I386
-	dd fp$mb_header_end - fp$mb_header_start
-	dd -(MB2_MAGIC + MB2_ARCH_I386 + (fp$mb_header_end - fp$mb_header_start))
-	; framebuffer request tag (type 5, flags 0, size 20): ask for a linear
-	; graphics mode. width/height/depth are a *preference*; the loader picks
-	; the closest mode it supports (0 = no preference).
-align 8
-	dw 5			; type = framebuffer request
-	dw 0			; flags
-	dd 20			; size
-	dd MB2_REQ_WIDTH	; preferred width
-	dd MB2_REQ_HEIGHT	; preferred height
-	dd MB2_REQ_DEPTH	; preferred depth (bpp)
-	; end tag (type 0, flags 0, size 8)
-align 8
-	dw 0
-	dw 0
-	dd 8
-fp$mb_header_end:
-  else
-	; Multiboot1 header: magic, flags(0), checksum. Must be 4-byte aligned.
-	; The ELF program headers already describe the load, so no a.out kludge.
-align 4
-fp$mb_header_start:
-	dd MB1_MAGIC
-	dd 0
-	dd -(MB1_MAGIC + 0)
-fp$mb_header_end:
-  end if
-}
 
 ; =============================================================================
 ; FP_BOOT_STUB_32 — the 32-bit `_start` entry point, emitted as a macro so
