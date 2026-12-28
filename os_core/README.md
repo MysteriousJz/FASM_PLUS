@@ -41,7 +41,12 @@ TEST fiber_tree_dependency_chain... PASS
 TEST fiber_tree_root_unload... PASS
 TEST fiber_tree_root_reload... PASS
 TEST fiber_tree_hot_replace... PASS
-SUMMARY 12/12
+TEST orch_words_and_console... PASS
+TEST orch_deterministic_faults... PASS
+TEST orch_cordis_dependencies... PASS
+TEST orch_scoped_lifo_rollback... PASS
+TEST orch_transaction_restore... PASS
+SUMMARY 17/17
 ```
 
 ---
@@ -52,7 +57,7 @@ SUMMARY 12/12
 |---------------------|-------------------------------------------------------------|
 | `OS_TEST.ASM`       | Top-level kernel image: format, entry, sections, data, BSS  |
 | `OS_CORE.INC`       | Includes every component in dependency order (with guards)  |
-| `OS_TESTS.INC`      | The heartbeat + the 8 integration tests (`fp$run_all_tests`)|
+| `OS_TESTS.INC`      | Heartbeat + bootstrap/Cordis tests (`fp$run_all_tests`)    |
 | `BOOT_STUB.ASM`     | Multiboot header + 32-bit→64-bit long-mode switch           |
 | `SERIAL.INC`        | 16550 UART driver (COM1, 115200 8N1)                        |
 | `GDT.INC`           | Global Descriptor Table + TSS                               |
@@ -62,7 +67,11 @@ SUMMARY 12/12
 | `CONTEXT.INC`       | Task context save / restore / switch                        |
 | `SYSCALL.INC`       | SYSCALL/SYSRET interface and dispatch table                 |
 | `CORDIS.INC`        | Cordis layer: Context Registry, effects, coeffects, fibers  |
-| `KERNEL_INIT.INC`   | Bootstrap sequence + boot banner                            |
+| `../orchestration/LANGUAGE.INC` | Portable bytecode and word/stack/state contracts   |
+| `../orchestration/VM.INC` | Bounded explicit-context orchestration execution              |
+| `ARCH_X86_64.INC`   | Replaceable x86-64 console capability binding                |
+| `ORCH_TESTS.INC`    | Orchestration success/fault/rollback integration tests       |
+| `KERNEL_INIT.INC`   | Bootstrap sequence + orchestration-word boot banner          |
 | `KERNEL_TEST.INC`   | Test-runner primitives (report, pass/fail, summary, exit)   |
 | `build.sh`          | Assemble and boot/test helper                               |
 
@@ -133,6 +142,25 @@ port `0xF4`. QEMU transforms the written value `V` into exit status
 
 ---
 
+## Portable orchestration — executable contracts
+
+The boot banner is a portable orchestration word, not a direct serial call.
+`../orchestration/LANGUAGE.INC` defines fixed-width cells and typed word
+headers; `../orchestration/VM.INC` executes them with explicit data/return
+stacks, bounded nesting, exact stack-effect checks, and persistent fault
+records. `ARCH_X86_64.INC` binds the portable console vtable to the existing
+16550 UART, so no orchestration word contains an x86 port or register.
+
+The word surface includes Forth-style stack composition, bounded calls,
+console output, and native Cordis dependency/effect operations. Its authoring
+macros check contracts at assembly time; the VM independently validates
+foreign bytecode at runtime. See [the orchestration guide](../orchestration/README.md)
+for the instruction table, backend boundary, and next architecture milestones.
+
+This is an executable bytecode substrate, not yet a text compiler or a claim
+of non-x86 hardware support. The next proofs are a fixed-buffer reader/
+disassembler and the same bytecode corpus running under a second ISA in QEMU.
+
 ## The Cordis layer — dynamic composability
 
 The kernel is not just a platform for user programs; it is the **substrate for
@@ -147,7 +175,7 @@ unloaded. `CORDIS.INC` implements this with three ideas:
    what it contributes (*provide*). The kernel tracks current provisions; when
    a provider disappears, dependents are deactivated automatically.
 3. **The Context is first-class** — all state (fibers, provisions, effects)
-   lives in one fixed-size **Context Registry** in BSS. No dynamic allocation.
+   lives in one fixed-capacity registry region in BSS. No dynamic allocation.
 
 ### Context Registry layout
 
@@ -171,7 +199,7 @@ Added to the dispatch table (numbers 0–7 unchanged):
 |----|-------------------|------------------------------------|--------------------|
 | 8  | `effect_begin`    | RDI = fiber                        | RAX = 0            |
 | 9  | `effect_commit`   | —                                  | RAX = 0            |
-| 10 | `effect_rollback` | —                                  | RAX = 0            |
+| 10 | `effect_rollback` | —                                  | RAX = 0 / E_BAD_STATE |
 | 11 | `coeffect_declare`| RDI = fiber, RSI = key             | RAX = 0 / errno    |
 | 12 | `coeffect_provide`| RDI = fiber, RSI = key, RDX = value| RAX = 0 / errno    |
 | 13 | `coeffect_resolve`| RDI = fiber                        | RAX = 0 / E_NOT_FOUND |
@@ -188,6 +216,9 @@ Inactive → Loading → Active → Unloading → Inactive
 
 - `fiber_load` marks the fiber Loading, resolves its inject list against the
   coeffect table, and marks it Active only when every dependency is satisfied.
+- Effect scopes save the fiber's prior effect head. Rollback reverts only the
+  current scope in LIFO order; earlier committed effects survive until unload.
+  Nested scopes and cross-fiber effect/provision writes are rejected.
 - `fiber_unload` is **two-phase**: *Leave* withdraws the fiber's provisions
   (which cascades — `fp$cordis_deactivate_unsatisfied` deactivates any fiber
   whose dependencies no longer resolve), then *Unload* reverts the fiber's

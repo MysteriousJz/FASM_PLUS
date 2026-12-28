@@ -142,9 +142,8 @@ fp$kernel_init:
 	call	fp$pit_init		; 6. PIT at 100 Hz
 	call	fp$syscall_init		; 7. SYSCALL/SYSRET MSRs
 	call	fp$cordis_init		; 8. Cordis Context Registry
-	; 9. banner
-	mov	rdi, fp$kernel_boot_ok
-	call	fp$serial_write
+	; 9. portable orchestration word -> selected console capability
+	call	fp$orch_backend_boot
 	ret
 
 ; -----------------------------------------------------------------------------

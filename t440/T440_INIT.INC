@@ -39,6 +39,17 @@ T440_FIBER_PCI  = 10
 T440_FIBER_VESA = 11
 T440_FIBER_KBD  = 12
 
+; Roll back only when this fiber still owns the open scope. A failed begin
+; must never undo another component's transaction.
+align 16
+fp$t440_rollback_owned:
+	cmp	[fp$cordis_scope_fiber], rdi
+	jne	.done
+	jmp	fp$effect_rollback
+      .done:
+	xor	eax, eax
+	ret
+
 ; =============================================================================
 ; fp$t440_init — load the T440 hardware drivers in dependency order
 ;   CONTRACT
@@ -50,6 +61,8 @@ T440_FIBER_KBD  = 12
 ; =============================================================================
 align 16
 fp$t440_init:
+	cmp	qword [fp$cordis_scope_fiber], CORDIS_NIL
+	jne	.scope_busy
 	push	rbx
 	xor	ebx, ebx		; rbx = failure bitmap
 
@@ -58,17 +71,24 @@ fp$t440_init:
 	; ---------------------------------------------------------------------
 	mov	rdi, T440_FIBER_PCI
 	call	fp$effect_begin
+	test	rax, rax
+	jnz	.pci_no_scope
 	call	fp$pci_enum_apply
 	test	rax, rax
 	jnz	.pci_fail
 	mov	rdi, T440_FIBER_PCI
-	call	fp$effect_commit
-	mov	rdi, T440_FIBER_PCI
 	call	fp$fiber_load
+	test	rax, rax
+	jnz	.pci_fail
+	mov	rdi, T440_FIBER_PCI
+	call	fp$effect_commit
 	test	rax, rax
 	jnz	.pci_fail
 	jmp	.pci_done
       .pci_fail:
+	mov	rdi, T440_FIBER_PCI
+	call	fp$t440_rollback_owned
+      .pci_no_scope:
 	or	ebx, 0x01
       .pci_done:
 
@@ -80,53 +100,79 @@ fp$t440_init:
 	; ---------------------------------------------------------------------
 	mov	rdi, T440_FIBER_VESA
 	call	fp$effect_begin
+	test	rax, rax
+	jnz	.vesa_no_scope
 	mov	rdi, T440_FIBER_VESA
 	mov	rsi, COEFFECT_PCI_DEVICE_TABLE
 	call	fp$coeffect_declare
+	test	rax, rax
+	jnz	.vesa_fail
 	call	fp$vesa_apply
 	test	rax, rax
 	jnz	.vesa_fail
 	mov	rdi, T440_FIBER_VESA
-	call	fp$effect_commit
-	mov	rdi, T440_FIBER_VESA
 	call	fp$fiber_load
+	test	rax, rax
+	jnz	.vesa_fail
+	mov	rdi, T440_FIBER_VESA
+	call	fp$effect_commit
 	test	rax, rax
 	jnz	.vesa_fail
 	jmp	.vesa_done
       .vesa_fail:
+	mov	rdi, T440_FIBER_VESA
+	call	fp$t440_rollback_owned
+      .vesa_no_scope:
 	or	ebx, 0x02
       .vesa_done:
 
 	; ---------------------------------------------------------------------
 	; Driver 3: PS2_KEYBOARD (injects IRQ1_HANDLER)
 	; ---------------------------------------------------------------------
-	mov	rdi, T440_FIBER_KBD
-	call	fp$effect_begin
-	mov	rdi, T440_FIBER_KBD
-	mov	rsi, COEFFECT_IRQ1_HANDLER
-	call	fp$coeffect_declare
-	call	fp$ps2_kbd_apply
-	test	rax, rax
-	jnz	.kbd_fail
-	mov	rdi, T440_FIBER_KBD
-	call	fp$effect_commit
-	; publish IRQ1_HANDLER as provided by the bootstrap fiber (slot 0) so
-	; the keyboard's dependency resolves and it can activate.
+	; The bootstrap owns the IRQ handler provision, so publish it before the
+	; keyboard opens its scoped effects. Cross-fiber writes inside a scope are
+	; deliberately rejected by the transaction contract.
 	mov	rdi, 0
 	mov	rsi, COEFFECT_IRQ1_HANDLER
 	mov	rdx, fp$kbd_irq_handler
 	call	fp$coeffect_provide
+	; Coeffects resolve only while their provider is ACTIVE. The bootstrap
+	; fiber owns this handler for the lifetime of the kernel.
+	xor	edi, edi
+	call	fp$fiber_load
+	mov	rdi, T440_FIBER_KBD
+	call	fp$effect_begin
+	test	rax, rax
+	jnz	.kbd_no_scope
+	mov	rdi, T440_FIBER_KBD
+	mov	rsi, COEFFECT_IRQ1_HANDLER
+	call	fp$coeffect_declare
+	test	rax, rax
+	jnz	.kbd_fail
+	call	fp$ps2_kbd_apply
+	test	rax, rax
+	jnz	.kbd_fail
 	mov	rdi, T440_FIBER_KBD
 	call	fp$fiber_load
 	test	rax, rax
 	jnz	.kbd_fail
+	mov	rdi, T440_FIBER_KBD
+	call	fp$effect_commit
+	test	rax, rax
+	jnz	.kbd_fail
 	jmp	.kbd_done
       .kbd_fail:
+	mov	rdi, T440_FIBER_KBD
+	call	fp$t440_rollback_owned
+      .kbd_no_scope:
 	or	ebx, 0x04
       .kbd_done:
 
 	mov	rax, rbx
 	pop	rbx
+	ret
+      .scope_busy:
+	mov	rax, E_BAD_STATE
 	ret
 
 end if ; FP_T440_INIT_INC

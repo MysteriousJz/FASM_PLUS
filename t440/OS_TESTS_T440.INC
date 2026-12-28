@@ -1,6 +1,6 @@
 ; =============================================================================
 ; FASM_PLUS T440 Layer — OS_TESTS_T440.INC
-; The T440 test runner: runs the 12 OS Core tests plus the T440 driver tests,
+; The T440 test runner: runs the 17 OS Core tests plus the T440 driver tests,
 ; and (when not exiting under the test harness) drops into the interactive
 ; keyboard-echo loop that is the T440 success criterion.
 ;
@@ -22,7 +22,7 @@ end if
 ;     IN        : nothing (called from fp$long_mode_entry after t440_init)
 ;     OUT       : never returns
 ;     CLOBBERS  : all
-;   Runs the 12 core tests + the T440 driver tests, prints the summary, and
+;   Runs the 17 core tests + the T440 driver tests, prints the summary, and
 ;   exits via the isa-debug-exit device. If there is no isa-debug-exit device
 ;   (real hardware), the exit write is harmless and we fall through to the
 ;   interactive echo loop so the laptop still shows life.
@@ -32,7 +32,7 @@ fp$run_t440_tests:
 	; the heartbeat was already printed (serial + screen) by
 	; fp$long_mode_entry before this call; here we only run the tests.
 
-	; ---- the 12 OS Core tests ----
+	; ---- the 17 OS Core tests ----
 	RUN_TEST fp$name_boot,      fp$test_boot
 	RUN_TEST fp$name_serial,    fp$test_serial
 	RUN_TEST fp$name_gdt,       fp$test_gdt
@@ -45,6 +45,11 @@ fp$run_t440_tests:
 	RUN_TEST fp$name_ft_unload, fp$test_fiber_tree_unload
 	RUN_TEST fp$name_ft_reload, fp$test_fiber_tree_reload
 	RUN_TEST fp$name_ft_hot,    fp$test_fiber_tree_hot_replace
+	RUN_TEST fp$name_orch_words,    fp$test_orch_words
+	RUN_TEST fp$name_orch_faults,   fp$test_orch_faults
+	RUN_TEST fp$name_orch_cordis,   fp$test_orch_cordis
+	RUN_TEST fp$name_orch_rollback, fp$test_orch_rollback
+	RUN_TEST fp$name_orch_transaction, fp$test_orch_transaction
 
 	; ---- the T440 driver tests ----
 	RUN_TEST fp$name_t440_init, fp$test_t440_init
@@ -69,6 +74,16 @@ fp$test_t440_init:
 	; The Cordis fiber-tree tests reset the registry, wiping the T440 fibers.
 	; Re-run the driver init so this test is self-contained, then confirm the
 	; PCI enumerator (a root provider with no deps) is Active.
+	mov	rdi, T440_FIBER_PCI
+	call	fp$effect_begin
+	test	rax, rax
+	jnz	.fail
+	call	fp$t440_init
+	cmp	rax, E_BAD_STATE
+	jne	.fail
+	call	fp$effect_rollback
+	test	rax, rax
+	jnz	.fail
 	call	fp$t440_init
 	mov	rdi, T440_FIBER_PCI
 	call	fp$fiber_state

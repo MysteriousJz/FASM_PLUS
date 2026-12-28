@@ -23,6 +23,9 @@
 ;   SYSCALL.INC                      SYSCALL/SYSRET interface
 ;   CORDIS.INC                       dynamic composability (fibers, coeffects,
 ;                                    effects) — depends on SYSCALL + CONTEXT
+;   orchestration/LANGUAGE.INC       portable word and bytecode contracts
+;   orchestration/VM.INC             bounded explicit-context execution
+;   ARCH_X86_64.INC                  replaceable console capability binding
 ;   KERNEL_INIT.INC                  bootstrap sequence
 ;   KERNEL_TEST.INC                  test runner
 ;   BOOT_STUB.ASM                    Multiboot2 header + 32->64 switch (code)
@@ -35,6 +38,8 @@
 
 if ~ definite FP_OS_CORE_INC
 FP_OS_CORE_INC = 1
+
+include 'BOOT_PROTOCOL.INC'
 
 ; -----------------------------------------------------------------------------
 ; Foundation layer (lives in ../foundation relative to this file). These five
@@ -62,6 +67,9 @@ include 'EXCEPTIONS.INC'
 include 'CONTEXT.INC'
 include 'SYSCALL.INC'
 include 'CORDIS.INC'
+include '../orchestration/LANGUAGE.INC'
+include '../orchestration/VM.INC'
+include 'ARCH_X86_64.INC'
 include 'KERNEL_INIT.INC'
 include 'KERNEL_TEST.INC'
 include 'BOOT_STUB.ASM'
@@ -109,6 +117,15 @@ if ~ definite FP_SYSCALL_INC
 end if
 if ~ definite FP_CORDIS_INC
   err 'OS_CORE.INC: CORDIS.INC missing'
+end if
+if ~ definite FP_ORCH_LANGUAGE_INC
+  err 'OS_CORE.INC: orchestration/LANGUAGE.INC missing'
+end if
+if ~ definite FP_ORCH_VM_INC
+  err 'OS_CORE.INC: orchestration/VM.INC missing'
+end if
+if ~ definite FP_ARCH_X86_64_INC
+  err 'OS_CORE.INC: ARCH_X86_64.INC missing'
 end if
 if ~ definite FP_KERNEL_INIT_INC
   err 'OS_CORE.INC: KERNEL_INIT.INC missing'
