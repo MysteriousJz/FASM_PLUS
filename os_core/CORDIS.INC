@@ -456,6 +456,7 @@ fp$fiber_revert_to:
 	push	r12
 	push	r13
 	push	r14
+	push	r15			; odd save count aligns every inverse call site
 	mov	r13, rsi
 	call	fp$cordis_fiber_ptr
 	mov	rbx, rax		; rbx = &fiber
@@ -476,11 +477,9 @@ fp$fiber_revert_to:
 	test	rdx, rdx
 	jz	.free
 	mov	rdi, [rax + cordis_effect.context_ptr]
-	; Keep every inverse entry on the same ABI alignment regardless of the
-	; lifecycle call path (direct rollback, unload, or dependency cascade).
-	sub	rsp, 8
+	; The odd prologue save count makes this call site 16-byte aligned for
+	; every SysV caller; the callback enters with rsp % 16 = 8 as required.
 	call	rdx
-	add	rsp, 8
       .free:
 	mov	rcx, CORDIS_EFFECT_SIZE
 	imul	rcx, r12
@@ -490,6 +489,7 @@ fp$fiber_revert_to:
 	jmp	.loop
       .done:
 	mov	[rbx + cordis_fiber.effect_head], r13
+	pop	r15
 	pop	r14
 	pop	r13
 	pop	r12
@@ -843,6 +843,7 @@ fp$fiber_unload:
 	jne	.scope_open
 	push	rbx
 	push	r12
+	push	r13			; keep nested lifecycle call sites 16-byte aligned
 	mov	r12, rdi			; r12 = target fiber
 	; ----- L-Leave -----
 	; Mark Unloading. Under the active-provider rule (fp$coeffect_find_active)
@@ -876,11 +877,13 @@ fp$fiber_unload:
 	mov	qword [rax + cordis_fiber.provide_count], 0
 	mov	qword [rax + cordis_fiber.inject_count], 0
 	xor	eax, eax
+	pop	r13
 	pop	r12
 	pop	rbx
 	ret
       .busy:
 	mov	rax, E_BUSY
+	pop	r13
 	pop	r12
 	pop	rbx
 	ret

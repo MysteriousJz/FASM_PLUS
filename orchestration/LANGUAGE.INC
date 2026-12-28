@@ -111,6 +111,7 @@ struc orch_context {
 	.return_depth dq ?
 	.expected_depth dq ?
 	.stack_floor dq ?		; callee-local stack base (absolute depth)
+	.validation_floor dq ?		; current caller floor while checking a callee
 	.resume dq ?
 	.fault_code dq ?
 	.fault_opcode dq ?

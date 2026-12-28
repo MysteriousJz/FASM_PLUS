@@ -74,6 +74,16 @@ fp$test_t440_init:
 	; The Cordis fiber-tree tests reset the registry, wiping the T440 fibers.
 	; Re-run the driver init so this test is self-contained, then confirm the
 	; PCI enumerator (a root provider with no deps) is Active.
+	mov	rdi, T440_FIBER_PCI
+	call	fp$effect_begin
+	test	rax, rax
+	jnz	.fail
+	call	fp$t440_init
+	cmp	rax, E_BAD_STATE
+	jne	.fail
+	call	fp$effect_rollback
+	test	rax, rax
+	jnz	.fail
 	call	fp$t440_init
 	mov	rdi, T440_FIBER_PCI
 	call	fp$fiber_state

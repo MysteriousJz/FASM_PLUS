@@ -95,6 +95,7 @@ fp$orch_run:
 	mov	r15, ORCH_NIL
 	xor	r13d, r13d
 	mov	[r12 + orch_context.stack_floor], r14
+	mov	qword [r12 + orch_context.validation_floor], 0
 	mov	[r12 + orch_context.entry_depth], r14
 	cmp	r14, ORCH_DATA_CELLS
 	ja	fp$orch_run.overflow
@@ -107,6 +108,9 @@ fp$orch_run:
 	mov	rax, [rbx]
 	mov	[r12 + orch_context.code_bytes], rax
 	mov	[r12 + orch_context.expected_depth], rdx
+	mov	rax, r14
+	sub	rax, [rbx + 8]
+	mov	[r12 + orch_context.stack_floor], rax
 
 fp$orch_run.dispatch:
 	mov	[r12 + orch_context.data_depth], r14
@@ -145,7 +149,7 @@ fp$orch_run.validate_word:
 	cmp	rdx, ORCH_DATA_CELLS
 	ja	.word_contract
 	mov	rcx, r14
-	sub	rcx, [r12 + orch_context.stack_floor]
+	sub	rcx, [r12 + orch_context.validation_floor]
 	cmp	rcx, rdx
 	jb	.underflow
 	mov	rdx, [rbx + 16]
@@ -358,6 +362,8 @@ fp$orch_run.zstring_loop:
 fp$orch_run.op_call:
 	call	fp$orch_run.require_immediate
 	mov	rbx, rax
+	mov	rax, [r12 + orch_context.stack_floor]
+	mov	[r12 + orch_context.validation_floor], rax
 	call	fp$orch_run.validate_word
 	test	rax, rax
 	jnz	fp$orch_run.fault

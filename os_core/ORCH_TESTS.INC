@@ -197,6 +197,12 @@ fp$orch_test_console_write:
 ; Effect inverse: append its context tag to a trace for exact LIFO assertions.
 align 16
 fp$orch_test_inverse:
+	mov	rax, rsp
+	and	eax, 15
+	cmp	eax, 8
+	je	.aligned
+	mov	qword [fp$orch_inverse_alignment_error], 1
+      .aligned:
 	mov	rax, [fp$orch_inverse_count]
 	cmp	rax, 4
 	jae	.done
@@ -280,6 +286,27 @@ fp$test_orch_words:
 	call	fp$orch_report_fault
 	jmp	.fail
       .emit_ok:
+	; A top-level invocation may consume declared inputs from a preloaded
+	; explicit context; its activation floor is established after validation.
+	mov	rdi, fp$orch_context
+	xor	rsi, rsi
+	call	fp$orch_init
+	mov	qword [fp$orch_context + orch_context.data], 19
+	mov	qword [fp$orch_context + orch_context.data + 8], 23
+	mov	qword [fp$orch_context + orch_context.data_depth], 2
+	mov	rdi, fp$orch_context
+	mov	rsi, fp$orch_test_add_word
+	call	fp$orch_run
+	test	rax, rax
+	jz	.preload_ok
+	mov	rdi, fp$orch_context
+	call	fp$orch_report_fault
+	jmp	.fail
+      .preload_ok:
+	cmp	qword [fp$orch_context + orch_context.data], 42
+	jne	.fail
+	cmp	qword [fp$orch_context + orch_context.data_depth], 1
+	jne	.fail
 	cmp	qword [fp$orch_capture], 2
 	jne	.fail
 	cmp	byte [fp$orch_capture + 8], 'O'
@@ -401,6 +428,7 @@ align 16
 fp$test_orch_rollback:
 	call	fp$cordis_init
 	mov	qword [fp$orch_inverse_count], 0
+	mov	qword [fp$orch_inverse_alignment_error], 0
 	mov	rdi, fp$orch_context
 	xor	rsi, rsi
 	call	fp$orch_init
@@ -426,6 +454,9 @@ fp$test_orch_rollback:
 	jne	.fail
 	cmp	qword [fp$cordis_scope_fiber], CORDIS_NIL
 	jne	.fail
+	cmp	qword [fp$orch_inverse_alignment_error], 0
+	jne	.fail
+      .alignment_ok:
 	xor	eax, eax
 	ret
       .fail:
@@ -499,6 +530,7 @@ fp$orch_capture dq 0
 	rb 16
 fp$orch_test_console rb ORCH_CONSOLE_SIZE
 fp$orch_inverse_count dq 0
+fp$orch_inverse_alignment_error dq 0
 fp$orch_inverse_trace rq 4
 
 end if ; FP_ORCH_TESTS_INC

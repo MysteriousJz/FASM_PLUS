@@ -61,6 +61,8 @@ fp$t440_rollback_owned:
 ; =============================================================================
 align 16
 fp$t440_init:
+	cmp	qword [fp$cordis_scope_fiber], CORDIS_NIL
+	jne	.scope_busy
 	push	rbx
 	xor	ebx, ebx		; rbx = failure bitmap
 
@@ -70,7 +72,7 @@ fp$t440_init:
 	mov	rdi, T440_FIBER_PCI
 	call	fp$effect_begin
 	test	rax, rax
-	jnz	.pci_fail
+	jnz	.pci_no_scope
 	call	fp$pci_enum_apply
 	test	rax, rax
 	jnz	.pci_fail
@@ -86,6 +88,7 @@ fp$t440_init:
       .pci_fail:
 	mov	rdi, T440_FIBER_PCI
 	call	fp$t440_rollback_owned
+      .pci_no_scope:
 	or	ebx, 0x01
       .pci_done:
 
@@ -98,7 +101,7 @@ fp$t440_init:
 	mov	rdi, T440_FIBER_VESA
 	call	fp$effect_begin
 	test	rax, rax
-	jnz	.vesa_fail
+	jnz	.vesa_no_scope
 	mov	rdi, T440_FIBER_VESA
 	mov	rsi, COEFFECT_PCI_DEVICE_TABLE
 	call	fp$coeffect_declare
@@ -119,6 +122,7 @@ fp$t440_init:
       .vesa_fail:
 	mov	rdi, T440_FIBER_VESA
 	call	fp$t440_rollback_owned
+      .vesa_no_scope:
 	or	ebx, 0x02
       .vesa_done:
 
@@ -139,7 +143,7 @@ fp$t440_init:
 	mov	rdi, T440_FIBER_KBD
 	call	fp$effect_begin
 	test	rax, rax
-	jnz	.kbd_fail
+	jnz	.kbd_no_scope
 	mov	rdi, T440_FIBER_KBD
 	mov	rsi, COEFFECT_IRQ1_HANDLER
 	call	fp$coeffect_declare
@@ -160,11 +164,15 @@ fp$t440_init:
       .kbd_fail:
 	mov	rdi, T440_FIBER_KBD
 	call	fp$t440_rollback_owned
+      .kbd_no_scope:
 	or	ebx, 0x04
       .kbd_done:
 
 	mov	rax, rbx
 	pop	rbx
+	ret
+      .scope_busy:
+	mov	rax, E_BAD_STATE
 	ret
 
 end if ; FP_T440_INIT_INC
