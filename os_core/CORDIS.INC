@@ -164,6 +164,7 @@ fp$cordis_init:
 	; no open effect scope
 	mov	rax, CORDIS_NIL
 	mov	[fp$cordis_scope_fiber], rax
+	mov	[fp$cordis_scope_mark], rax
 	ret
 
 ; =============================================================================
@@ -296,21 +297,46 @@ fp$effect_alloc:
 ; Effect tracking
 ; =============================================================================
 
-; fp$effect_begin (syscall 8) — rdi = fiber id. Starts a scope: records the
-; fiber whose subsequent effects accumulate. Returns rax = 0.
+; fp$effect_begin (syscall 8) — rdi = fiber id. Starts one non-nested scope
+; and snapshots its prior effect head. Rollback stops at this mark, so a failed
+; apply cannot undo effects committed by an earlier successful activation.
+; Returns E_BAD_STATE if a scope is already open, E_OUT_OF_RANGE for a bad id.
 align 16
 fp$effect_begin:
+	cmp	rdi, CORDIS_MAX_FIBERS
+	jae	.bad
+	cmp	qword [fp$cordis_scope_fiber], CORDIS_NIL
+	jne	.busy
 	mov	[fp$cordis_scope_fiber], rdi
+	call	fp$cordis_fiber_ptr
+	mov	rdx, [rax + cordis_fiber.effect_head]
+	mov	[fp$cordis_scope_mark], rdx
 	xor	eax, eax
+	ret
+      .bad:
+	mov	rax, E_OUT_OF_RANGE
+	ret
+      .busy:
+	mov	rax, E_BAD_STATE
 	ret
 
 ; fp$effect_record — rdi = fiber id, rsi = inverse ptr, rdx = context ptr.
 ; Records a revertible effect on the fiber's stack (LIFO). Internal + used by
 ; the fiber test. Returns rax = effect index or E_OUT_OF_MEMORY.
+; When a scope is open, only its fiber may record an effect; cross-fiber
+; writes would otherwise escape transactional rollback.
 ;   No division: the free-slot index is kept in a register and turned into a
 ;   pointer by one imul against the compile-time-constant entry size.
 align 16
 fp$effect_record:
+	cmp	rdi, CORDIS_MAX_FIBERS
+	jae	.bad_fiber
+	mov	rax, [fp$cordis_scope_fiber]
+	cmp	rax, CORDIS_NIL
+	je	.allowed
+	cmp	rax, rdi
+	jne	.bad_state
+      .allowed:
 	push	rbx
 	push	r12
 	push	r13
@@ -353,42 +379,64 @@ fp$effect_record:
 	pop	r12
 	pop	rbx
 	ret
-
-; fp$effect_commit (syscall 9) — finalize the current scope. Effects stay on
-; the fiber's stack. Returns rax = 0.
-align 16
-fp$effect_commit:
-	mov	rax, CORDIS_NIL
-	mov	[fp$cordis_scope_fiber], rax
-	xor	eax, eax
+      .bad_fiber:
+	mov	rax, E_OUT_OF_RANGE
+	ret
+      .bad_state:
+	mov	rax, E_BAD_STATE
 	ret
 
-; fp$effect_rollback (syscall 10) — apply every inverse on the scoped fiber's
-; effect stack in LIFO order, then free them. Returns rax = 0.
-;   CONTRACT: IN nothing; OUT rax=0; CLOBBERS all (calls inverse pointers).
+; fp$effect_commit (syscall 9) — finalize the current scope. Effects stay on
+; the fiber's stack. Returns E_BAD_STATE if no scope is open.
+align 16
+fp$effect_commit:
+	cmp	qword [fp$cordis_scope_fiber], CORDIS_NIL
+	je	.bad
+	mov	rax, CORDIS_NIL
+	mov	[fp$cordis_scope_fiber], rax
+	mov	[fp$cordis_scope_mark], rax
+	xor	eax, eax
+	ret
+      .bad:
+	mov	rax, E_BAD_STATE
+	ret
+
+; fp$effect_rollback (syscall 10) — apply inverses recorded since the scope
+; mark in LIFO order, then free them. Older committed effects remain intact.
+; Returns E_BAD_STATE if no scope is open; otherwise returns zero.
+;   CONTRACT: IN nothing; OUT rax=0/error; CLOBBERS all (calls inverses).
 align 16
 fp$effect_rollback:
 	mov	rdi, [fp$cordis_scope_fiber]
 	cmp	rdi, CORDIS_NIL
-	je	.done
+	je	.bad
 	mov	rax, CORDIS_NIL
 	mov	[fp$cordis_scope_fiber], rax
-	call	fp$fiber_revert_effects	; reverts rdi's effects
-      .done:
+	mov	rsi, [fp$cordis_scope_mark]
+	mov	[fp$cordis_scope_mark], rax
+	call	fp$fiber_revert_to	; reverts only this scope's effects
 	xor	eax, eax
 	ret
+      .bad:
+	mov	rax, E_BAD_STATE
+	ret
 
-; fp$fiber_revert_effects — rdi = fiber id. Applies every inverse on the
-; fiber's effect stack in LIFO order and frees each entry. Internal.
-;   CONTRACT: IN rdi=fiber id; CLOBBERS all.
+; fp$fiber_revert_to — rdi = fiber id, rsi = exclusive effect-head boundary.
+; Apply and free effects above the boundary in strict LIFO order. Internal.
+;   CONTRACT: IN rdi=fiber id, rsi=old head or CORDIS_NIL; CLOBBERS all.
 align 16
-fp$fiber_revert_effects:
+fp$fiber_revert_to:
 	push	rbx
 	push	r12
+	push	r13
+	push	r14
+	mov	r13, rsi
 	call	fp$cordis_fiber_ptr
 	mov	rbx, rax		; rbx = &fiber
 	mov	r12, [rbx + cordis_fiber.effect_head]
       .loop:
+	cmp	r12, r13
+	je	.done
 	cmp	r12, CORDIS_NIL
 	je	.done
 	; r12 = effect index -> address
@@ -396,25 +444,33 @@ fp$fiber_revert_effects:
 	mov	rcx, CORDIS_EFFECT_SIZE
 	imul	rax, rcx
 	add	rax, fp$cordis_effects	; rax = &effect
-	; call inverse(context_ptr) if present
+	; Preserve the next link across arbitrary inverse callbacks.
+	mov	r14, [rax + cordis_effect.next]
 	mov	rdx, [rax + cordis_effect.inverse_ptr]
 	test	rdx, rdx
 	jz	.free
 	mov	rdi, [rax + cordis_effect.context_ptr]
-	push	rax
 	call	rdx
-	pop	rax
       .free:
-	mov	rcx, [rax + cordis_effect.next]	; next index
-	mov	qword [rax + cordis_effect.used], 0
-	mov	r12, rcx
+	mov	rcx, CORDIS_EFFECT_SIZE
+	imul	rcx, r12
+	mov	qword [fp$cordis_effects + rcx + cordis_effect.used], 0
+	mov	r12, r14
 	jmp	.loop
       .done:
-	mov	rax, CORDIS_NIL
-	mov	[rbx + cordis_fiber.effect_head], rax
+	mov	[rbx + cordis_fiber.effect_head], r13
+	pop	r14
+	pop	r13
 	pop	r12
 	pop	rbx
 	ret
+
+; fp$fiber_revert_effects — rdi = fiber id. Reverts the complete effect stack.
+;   CONTRACT: IN rdi=fiber id; CLOBBERS all.
+align 16
+fp$fiber_revert_effects:
+	mov	rsi, CORDIS_NIL
+	jmp	fp$fiber_revert_to
 
 ; =============================================================================
 ; Coeffect resolution
@@ -448,59 +504,101 @@ fp$coeffect_declare:
 	ret
 
 ; fp$coeffect_provide (syscall 12) — rdi = fiber id, rsi = key, rdx = value.
-; Registers a provision: adds a coeffect entry (key -> fiber, value) and
-; records the key on the fiber's provide list. Returns rax = 0 or error.
+; Registers a provision atomically: both the fiber list and global binding must
+; have capacity before either is written. A key already owned by this fiber is
+; updated in place, which permits explicit reconfiguration without duplicates.
+; Returns rax = 0 or E_OUT_OF_RANGE / E_BAD_STATE / E_OUT_OF_MEMORY.
 align 16
 fp$coeffect_provide:
 	cmp	rdi, CORDIS_MAX_FIBERS
 	jae	.bad
-	push	rdi
-	push	rsi
-	push	rdx
-	; find a free coeffect slot
+	mov	rax, [fp$cordis_scope_fiber]
+	cmp	rax, CORDIS_NIL
+	je	.owner_ok
+	cmp	rax, rdi
+	jne	.bad_state
+      .owner_ok:
+	push	rbx
+	push	r12
+	push	r13
+	push	r14
+	push	r15
+	mov	r12, rdi		; fiber
+	mov	r13, rsi		; key
+	mov	r14, rdx		; value
+	call	fp$cordis_fiber_ptr
+	mov	rbx, rax		; rbx = &fiber
+	; Existing key on this fiber: update its provision value and binding.
+	xor	r15d, r15d
+      .find_existing:
+	cmp	r15, [rbx + cordis_fiber.provide_count]
+	jae	.new_provision
+	lea	rax, [rbx + cordis_fiber.provide]
+	cmp	[rax + r15*8], r13
+	je	.existing
+	inc	r15
+	jmp	.find_existing
+      .existing:
+	lea	rax, [rbx + cordis_fiber.provide_val]
+	mov	[rax + r15*8], r14
+	mov	rdi, r13
+	call	fp$coeffect_find
+	cmp	rax, CORDIS_NIL
+	je	.inconsistent
+	mov	rcx, CORDIS_COEFFECT_SIZE
+	imul	rax, rcx
+	add	rax, fp$cordis_coeffects
+	mov	[rax + cordis_coeffect.value], r14
+	xor	eax, eax
+	jmp	.out
+      .inconsistent:
+	mov	rax, E_BAD_STATE
+	jmp	.out
+      .new_provision:
+	cmp	qword [rbx + cordis_fiber.provide_count], CORDIS_MAX_LIST
+	jae	.full
+	mov	rdi, r13
+	call	fp$coeffect_find
+	cmp	rax, CORDIS_NIL
+	jne	.bad_state_pop		; keys have one unambiguous provider
 	call	fp$coeffect_find_free
 	cmp	rax, CORDIS_NIL
 	je	.full
-	mov	rcx, CORDIS_COEFFECT_SIZE
-	imul	rax, rcx
-	add	rax, fp$cordis_coeffects	; rax = &coeffect
-	pop	rdx
-	pop	rsi
-	pop	rdi
+	; Save the free index before allocating its entry; list capacity and
+	; provider uniqueness were already established above.
+	mov	rdx, CORDIS_COEFFECT_SIZE
+	imul	rax, rdx
+	add	rax, fp$cordis_coeffects
 	mov	qword [rax + cordis_coeffect.used], 1
-	mov	[rax + cordis_coeffect.key], rsi
-	mov	[rax + cordis_coeffect.provider], rdi
-	mov	[rax + cordis_coeffect.value], rdx
-	; record on the fiber's provide list
-	push	rdi
-	push	rsi
-	push	rdx
-	call	fp$cordis_fiber_ptr		; rax = &fiber
-	pop	rdx
-	pop	rsi
-	pop	rdi
-	mov	rcx, [rax + cordis_fiber.provide_count]
-	cmp	rcx, CORDIS_MAX_LIST
-	jae	.full2
-	lea	r8, [rax + cordis_fiber.provide]
-	mov	[r8 + rcx*8], rsi		; key
-	lea	r8, [rax + cordis_fiber.provide_val]
-	mov	[r8 + rcx*8], rdx		; value
+	mov	[rax + cordis_coeffect.key], r13
+	mov	[rax + cordis_coeffect.provider], r12
+	mov	[rax + cordis_coeffect.value], r14
+	mov	rcx, [rbx + cordis_fiber.provide_count]
+	lea	rdx, [rbx + cordis_fiber.provide]
+	mov	[rdx + rcx*8], r13
+	lea	rdx, [rbx + cordis_fiber.provide_val]
+	mov	[rdx + rcx*8], r14
 	inc	rcx
-	mov	[rax + cordis_fiber.provide_count], rcx
+	mov	[rbx + cordis_fiber.provide_count], rcx
 	xor	eax, eax
+	jmp	.out
+      .full:
+	mov	rax, E_OUT_OF_MEMORY
+	jmp	.out
+      .bad_state_pop:
+	mov	rax, E_BAD_STATE
+      .out:
+	pop	r15
+	pop	r14
+	pop	r13
+	pop	r12
+	pop	rbx
 	ret
       .bad:
 	mov	rax, E_OUT_OF_RANGE
 	ret
-      .full:
-	pop	rdx
-	pop	rsi
-	pop	rdi
-	mov	rax, E_OUT_OF_MEMORY
-	ret
-      .full2:
-	mov	rax, E_OUT_OF_MEMORY
+      .bad_state:
+	mov	rax, E_BAD_STATE
 	ret
 
 ; fp$coeffect_resolve (syscall 13) — rdi = fiber id.
@@ -794,6 +892,8 @@ fp$cordis_deactivate_unsatisfied:
 	call	fp$cordis_fiber_ptr
 	mov	rdx, FIBER_INACTIVE
 	mov	[rax + cordis_fiber.state], rdx
+	mov	qword [rax + cordis_fiber.provide_count], 0
+	mov	qword [rax + cordis_fiber.inject_count], 0
 	mov	r9, 1				; changed = 1
       .next:
 	inc	r12

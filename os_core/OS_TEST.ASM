@@ -6,7 +6,7 @@
 ;   fasm OS_TEST.ASM kernel.bin
 ; Boot (heartbeat — expect a single '3' on serial):
 ;   qemu-system-x86_64 -kernel kernel.bin -serial stdio -display none -no-reboot
-; Full integration suite (8 tests, exits via isa-debug-exit):
+; Full integration suite (16 tests, exits via isa-debug-exit):
 ;   qemu-system-x86_64 -kernel kernel.bin -serial stdio -display none \
 ;       -device isa-debug-exit,iobase=0xf4,iosize=0x04 -no-reboot
 ;
@@ -75,7 +75,8 @@ use64
     ; --- 64-bit entry: set segments and stack, init the kernel, run tests ---
     FP_LONG_MODE_ENTRY
 
-    ; --- The test runner (heartbeat + the 8 integration tests) ---
+    ; --- The test runner (heartbeat + the 16 integration tests) ---
+    include 'ORCH_TESTS.INC'
     include 'OS_TESTS.INC'
 
 ; =============================================================================
@@ -153,3 +154,10 @@ use64
     fp$cordis_effects	rb CORDIS_MAX_EFFECTS * CORDIS_EFFECT_SIZE
     align 8
     fp$cordis_scope_fiber rq 1		; fiber id of the open effect scope, or CORDIS_NIL
+    fp$cordis_scope_mark rq 1		; prior effect head: rollback boundary
+
+    ; ----- Portable orchestration VM and its fixed-capability console -----
+    align 64
+    fp$orch_context rb ORCH_CONTEXT_SIZE
+    align 8
+    fp$orch_console rb ORCH_CONSOLE_SIZE

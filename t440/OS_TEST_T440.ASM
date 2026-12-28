@@ -95,6 +95,7 @@ use64
     include 'T440_INIT.INC'
     ; include the OS core test functions but NOT its fp$run_all_tests (the
     ; T440 runner below supplies its own and adds the driver tests)
+    include '../os_core/ORCH_TESTS.INC'
     FP_OS_TESTS_NO_RUNNER = 1
     include '../os_core/OS_TESTS.INC'
 
@@ -146,7 +147,7 @@ fp$long_mode_entry:
 	mov	rdx, '3'
 	mov	rcx, 0x00FFFFFF			; white
 	call	fp$vesa_putchar
-	; run the test suite (12 core + 4 T440 driver tests; exits via 0xF4)
+	; run the test suite (16 core + 4 T440 driver tests; exits via 0xF4)
 	call	fp$run_t440_tests
 	; fp$run_t440_tests never returns; backstop halt
       .hang:
@@ -228,6 +229,12 @@ use64
     fp$cordis_effects	rb CORDIS_MAX_EFFECTS * CORDIS_EFFECT_SIZE
     align 8
     fp$cordis_scope_fiber rq 1
+    fp$cordis_scope_mark rq 1
+    ; portable orchestration VM and console capability
+    align 64
+    fp$orch_context rb ORCH_CONTEXT_SIZE
+    align 8
+    fp$orch_console rb ORCH_CONSOLE_SIZE
     ; ----- T440 driver state -----
     ; PCI device table + count
     align 64

@@ -1,6 +1,6 @@
 ; =============================================================================
 ; FASM_PLUS OS Core — OS_TESTS.INC
-; The integration test suite: the heartbeat and the 8 bootstrap tests.
+; The integration test suite: heartbeat, bootstrap, Cordis, orchestration.
 ;
 ; Depends on: KERNEL_TEST.INC (the runner) and every subsystem under test.
 ; Emits: fp$run_all_tests and the fp$test_* bodies in the 64-bit code segment;
@@ -39,7 +39,7 @@ if ~ definite FP_OS_TESTS_NO_RUNNER
 ;     IN        : nothing (called once from fp$long_mode_entry after init)
 ;     OUT       : never returns; ends in fp$test_summary_and_exit
 ;     CLOBBERS  : all
-;   Prints the heartbeat, then runs the 8 integration tests in order, then
+;   Prints the heartbeat, runs bootstrap/Cordis/orchestration tests, then
 ;   prints the summary and exits QEMU via the isa-debug-exit device.
 ; =============================================================================
 align 16
@@ -54,7 +54,7 @@ fp$run_all_tests:
 	call	fp$serial_write
 
 	; ---------------------------------------------------------------------
-	; The 8 integration tests.
+	; The bootstrap integration tests.
 	; ---------------------------------------------------------------------
 	RUN_TEST fp$name_boot,      fp$test_boot
 	RUN_TEST fp$name_serial,    fp$test_serial
@@ -73,6 +73,13 @@ fp$run_all_tests:
 	RUN_TEST fp$name_ft_unload, fp$test_fiber_tree_unload
 	RUN_TEST fp$name_ft_reload, fp$test_fiber_tree_reload
 	RUN_TEST fp$name_ft_hot,    fp$test_fiber_tree_hot_replace
+
+	; Portable orchestration: words/capabilities, fault containment, native
+	; Cordis lifecycle, and transaction-scoped LIFO rollback.
+	RUN_TEST fp$name_orch_words,    fp$test_orch_words
+	RUN_TEST fp$name_orch_faults,   fp$test_orch_faults
+	RUN_TEST fp$name_orch_cordis,   fp$test_orch_cordis
+	RUN_TEST fp$name_orch_rollback, fp$test_orch_rollback
 
 	; summary + isa-debug-exit; never returns
 	call	fp$test_summary_and_exit
@@ -584,10 +591,14 @@ fp$ft_build_chain:
 	mov	rdi, FT_FIBER_B
 	mov	rsi, FT_KEY_X
 	call	fp$coeffect_declare
+	test	rax, rax
+	jnz	.fail
 	mov	rdi, FT_FIBER_B
 	mov	rsi, FT_KEY_Y
 	mov	rdx, 0xB0B0
 	call	fp$coeffect_provide
+	test	rax, rax
+	jnz	.fail
 	mov	rdi, FT_FIBER_B
 	call	fp$fiber_load
 	test	rax, rax
@@ -596,9 +607,13 @@ fp$ft_build_chain:
 	mov	rdi, FT_FIBER_C
 	mov	rsi, FT_KEY_X
 	call	fp$coeffect_declare
+	test	rax, rax
+	jnz	.fail
 	mov	rdi, FT_FIBER_C
 	mov	rsi, FT_KEY_Y
 	call	fp$coeffect_declare
+	test	rax, rax
+	jnz	.fail
 	mov	rdi, FT_FIBER_C
 	call	fp$fiber_load
 	test	rax, rax

@@ -69,6 +69,7 @@ fp$t440_init:
 	jnz	.pci_fail
 	jmp	.pci_done
       .pci_fail:
+	call	fp$effect_rollback
 	or	ebx, 0x01
       .pci_done:
 
@@ -94,34 +95,47 @@ fp$t440_init:
 	jnz	.vesa_fail
 	jmp	.vesa_done
       .vesa_fail:
+	call	fp$effect_rollback
 	or	ebx, 0x02
       .vesa_done:
 
 	; ---------------------------------------------------------------------
 	; Driver 3: PS2_KEYBOARD (injects IRQ1_HANDLER)
 	; ---------------------------------------------------------------------
+	; The bootstrap owns the IRQ handler provision, so publish it before the
+	; keyboard opens its scoped effects. Cross-fiber writes inside a scope are
+	; deliberately rejected by the transaction contract.
+	mov	rdi, 0
+	mov	rsi, COEFFECT_IRQ1_HANDLER
+	mov	rdx, fp$kbd_irq_handler
+	call	fp$coeffect_provide
+	; Coeffects resolve only while their provider is ACTIVE. The bootstrap
+	; fiber owns this handler for the lifetime of the kernel.
+	xor	edi, edi
+	call	fp$fiber_load
 	mov	rdi, T440_FIBER_KBD
 	call	fp$effect_begin
+	test	rax, rax
+	jnz	.kbd_fail
 	mov	rdi, T440_FIBER_KBD
 	mov	rsi, COEFFECT_IRQ1_HANDLER
 	call	fp$coeffect_declare
+	test	rax, rax
+	jnz	.kbd_fail
 	call	fp$ps2_kbd_apply
 	test	rax, rax
 	jnz	.kbd_fail
 	mov	rdi, T440_FIBER_KBD
 	call	fp$effect_commit
-	; publish IRQ1_HANDLER as provided by the bootstrap fiber (slot 0) so
-	; the keyboard's dependency resolves and it can activate.
-	mov	rdi, 0
-	mov	rsi, COEFFECT_IRQ1_HANDLER
-	mov	rdx, fp$kbd_irq_handler
-	call	fp$coeffect_provide
+	test	rax, rax
+	jnz	.kbd_fail
 	mov	rdi, T440_FIBER_KBD
 	call	fp$fiber_load
 	test	rax, rax
 	jnz	.kbd_fail
 	jmp	.kbd_done
       .kbd_fail:
+	call	fp$effect_rollback
 	or	ebx, 0x04
       .kbd_done:
 
